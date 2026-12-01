@@ -1,0 +1,9 @@
+# This repository is developed on Windows, where Git converts to CRLF on checkout.
+# Shell scripts must keep LF: bash fails on the trailing \r with a confusing
+# "bad interpreter" or "command not found", which is a bad way for a reviewer to
+# meet the smoke test.
+*.sh text eol=lf
+
+# Batch files are the opposite case and need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
