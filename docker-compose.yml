@@ -1,0 +1,28 @@
+# Local infrastructure for the claims platform.
+#
+# The Kafka broker joins this file in the next slice, once there is a producer and a
+# consumer to point at it. Starting a broker nothing talks to would only add a
+# container that has to be explained.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: claims-postgres
+    environment:
+      POSTGRES_DB: claims
+      POSTGRES_USER: claims
+      # Local development credentials only. Nothing here is a secret, and nothing here
+      # is reused anywhere that matters.
+      POSTGRES_PASSWORD: claims
+    ports:
+      - "5432:5432"
+    volumes:
+      - claims-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claims -d claims"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  claims-pgdata:
