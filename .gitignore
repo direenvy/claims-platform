@@ -1,0 +1,34 @@
+# The assessment brief is the client's material. It is deliberately not committed to
+# this repository, per the disclaimer in the brief itself.
+*.docx
+*.pdf
+
+# Build output
+target/
+build/
+
+# Node / Angular
+node_modules/
+frontend/dist/
+.angular/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+nbproject/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration and secrets
+.env
+.env.*
+*.local
