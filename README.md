@@ -1,0 +1,134 @@
+# Claims Platform
+
+A claims intake and assessment platform: claimants report incidents and track them,
+claims officers pick up and assess work, managers see workload and outstanding
+liability exposure.
+
+Built as a take-home assessment. Not affiliated with, branded as, or containing any
+material from any insurer. All data is synthetic. **Not deployed publicly.**
+
+---
+
+## Status
+
+This is a time-boxed build (3h target, 5h cap). What exists is listed here honestly,
+and the commit history shows the order it was built in.
+
+| Area | State |
+|---|---|
+| Claim domain model and lifecycle state machine | done, 30 unit tests |
+| Persistence — JPA, Flyway, PostgreSQL | done, verified against a live database |
+| REST API — claimant and officer surfaces | done, verified end to end by `scripts/smoke-test.sh` |
+| Kafka outbox, event publishing, read-model projector | next |
+| Officer queue and manager dashboards | next (read models) |
+| Angular frontend | not started |
+
+Deliberate non-goals are listed in [docs/architecture-plan.md](docs/architecture-plan.md), §8.
+They are decisions, not omissions. The largest are real authentication, document
+upload, payment disbursement and multi-currency.
+
+## Stack
+
+- **Backend** — Java 17, Spring Boot 4.2, Maven (wrapper committed; no global install needed)
+- **Database** — PostgreSQL, schema owned by Flyway, Hibernate set to `validate`
+- **Messaging** — Kafka API, for domain events and read-model projection
+- **Frontend** — Angular
+
+## Running
+
+### Tests
+
+The domain layer has no infrastructure dependencies, so its tests run with nothing
+else installed:
+
+```
+cd backend
+./mvnw test
+```
+
+(On Windows, `mvnw.cmd test`.)
+
+### The application
+
+Needs Docker running.
+
+```
+docker compose up -d          # PostgreSQL on 5432
+cd backend && ./mvnw spring-boot:run
+```
+
+The API listens on `http://localhost:8080`. Flyway creates the schema on first start.
+
+### Seeing it work
+
+```
+./scripts/smoke-test.sh
+```
+
+Walks one claim from report to settlement, and checks that the refusals refuse —
+settling before assessment, reading someone else's claim, calling an officer endpoint
+as a claimant, and calling anything unidentified.
+
+### Identity during development
+
+Authentication is **stubbed**: every request carries its identity in two headers.
+
+```
+-H "X-User-Id: a.claimant@example.com" -H "X-User-Role: CLAIMANT"
+-H "X-User-Id: officer-7"              -H "X-User-Role: OFFICER"
+```
+
+Roles are `CLAIMANT`, `OFFICER`, `MANAGER`, `SYSTEM`. This is confined to a single
+argument resolver so that real authentication replaces one class — see
+`shared/web/ActorArgumentResolver`.
+
+## The API
+
+Claimant:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/claims` | report an incident (honours `Idempotency-Key`) |
+| `GET` | `/api/claims/mine` | my claims |
+| `GET` | `/api/claims/{reference}` | track one claim, with its timeline |
+| `POST` | `/api/claims/{reference}/information` | answer the outstanding question |
+| `POST` | `/api/claims/{reference}/withdrawal` | withdraw |
+
+Claims staff:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/officer/claims/{reference}` | full claim |
+| `POST` | `/api/officer/claims/{reference}/assignment` | take ownership |
+| `POST` | `/api/officer/claims/{reference}/information-requests` | ask the claimant something |
+| `POST` | `/api/officer/claims/{reference}/assessment` | record assessment, revise reserve |
+| `POST` | `/api/officer/claims/{reference}/settlement` | settle |
+| `POST` | `/api/officer/claims/{reference}/rejection` | reject (reason required) |
+| `POST` | `/api/officer/claims/{reference}/reserve` | revise outstanding liability |
+
+Responses carry `allowedActions`, computed from the server's state machine, so the
+frontend renders the actions it is told are legal rather than re-implementing the
+lifecycle. A refused transition returns `409` and lists the actions that *were*
+available.
+
+## Documentation
+
+- [docs/architecture-plan.md](docs/architecture-plan.md) — scope, architecture, trade-offs, and the cut list
+- [docs/adr/](docs/adr) — the decisions, one page each
+- [AI-JOURNAL.md](AI-JOURNAL.md) — how AI tooling was used, challenged and overridden
+
+## Layout
+
+```
+backend/
+  src/main/java/com/claimsplatform/
+    shared/              cross-module value types (Market, ProductLine, Actor, Money)
+    shared/web/          stubbed identity, error mapping, CORS
+    claims/domain/       the claim aggregate and its lifecycle — the core of the system
+    claims/application/  one transaction per command, and the clock
+    claims/persistence/  repository and claim-reference allocation
+    claims/api/          REST controllers and payloads
+  src/main/resources/db/migration/   Flyway schema
+docs/        architecture plan and ADRs
+scripts/     smoke test
+```
