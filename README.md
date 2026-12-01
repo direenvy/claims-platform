@@ -135,8 +135,8 @@ available.
 
 ## Time spent
 
-Target was 2-3 hours with a 5-hour cap. This took roughly **4h15m**, measured from the
-first commit of the plan to the end of the Kafka slice.
+Target was 2-3 hours with a 5-hour cap. This took roughly **4h45m**, counted from
+starting on the plan to stopping work - inside the cap, over the target.
 
 | Block | Work |
 |---|---|
@@ -145,7 +145,8 @@ first commit of the plan to the end of the Kafka slice.
 | ~1:10-2:00 | domain model, lifecycle state machine, 30 unit tests |
 | ~2:00-3:10 | persistence, Flyway, REST surfaces; lost time to a stopped Docker daemon |
 | ~3:10-3:35 | found and fixed a lazy-loading bug on the retry path |
-| ~3:35-4:15 | outbox, Kafka, projector, manager dashboard; found and fixed a self-invocation bug |
+| ~3:35-4:20 | outbox, Kafka, projector, manager dashboard; found and fixed a self-invocation bug |
+| ~4:20-4:45 | design answers document, verification, close-out |
 
 Declared rather than implied, because the commit timestamps cannot evidence it — the
 early commits were made retrospectively in build order, which is recorded in
