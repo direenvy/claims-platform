@@ -158,6 +158,7 @@ than attempted badly.
 
 ## Documentation
 
+- [DECISIONS.md](DECISIONS.md) — short answers to the questions the brief poses, in point form
 - [docs/architecture-plan.md](docs/architecture-plan.md) — scope, architecture, trade-offs, and the cut list
 - [docs/adr/](docs/adr) — the decisions, one page each
 - [AI-JOURNAL.md](AI-JOURNAL.md) — how AI tooling was used, challenged and overridden
