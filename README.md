@@ -47,7 +47,19 @@ cd backend
 ./mvnw test
 ```
 
-(On Windows, `mvnw.cmd test`.)
+(On Windows, `.\mvnw.cmd test` from PowerShell.)
+
+**If the first wrapper run fails on Windows** with `Rename-Item ... Access to the path
+... is denied` and `Cannot start maven from wrapper`, run it again. The wrapper downloads
+Maven to a temp directory and renames it into `~/.m2/wrapper/dists`, and that rename can
+lose a race with a virus scanner holding the extracted folder open. The download has
+already completed by that point, so the second run finds the cache and succeeds. Observed
+once on Windows 11; the retry worked and no change to the committed `mvnw.cmd` was made
+for it, because a local scanner's timing is not something to encode in the repository.
+
+`mvnw` (Git Bash, WSL, Linux, macOS) and `mvnw.cmd` (PowerShell, cmd) keep separate cached
+copies of the distribution - they derive the cache key differently - so the first run of
+each downloads once.
 
 ### The application
 
