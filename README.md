@@ -171,6 +171,7 @@ than attempted badly.
 
 ## Documentation
 
+- [RUN.md](RUN.md) — step-by-step startup, from switching the laptop on
 - [DECISIONS.md](DECISIONS.md) — short answers to the questions the brief poses, in point form
 - [docs/architecture-plan.md](docs/architecture-plan.md) — scope, architecture, trade-offs, and the cut list
 - [docs/adr/](docs/adr) — the decisions, one page each
