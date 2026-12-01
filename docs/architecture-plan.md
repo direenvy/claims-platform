@@ -293,8 +293,9 @@ Each of these is a decision, not an oversight.
 | 2b. Persistence and migrations | done — JPA, Flyway, `ddl-auto: validate` passing against live Postgres |
 | 3. REST (claimant + officer commands) | done — full lifecycle verified end to end |
 | 3b. OpenAPI document and generated client | not started |
-| 4. Outbox drainer, Kafka, projector | next |
-| 4b. Officer queue and manager dashboards | next, off the projection |
+| 4. Outbox drainer, Kafka, projector | done - verified against Redpanda: 35/35 events published, exactly one message per event |
+| 4b. Manager dashboard | done - exposure, pipeline and officer workload, served off the projection |
+| 4c. Officer queue view, ageing and SLA buckets | cut for time - see §8 |
 | 5–6. Angular | not started |
 
 One refinement to §4 since it was written: there is **no separate outbox table**. The

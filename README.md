@@ -19,8 +19,9 @@ and the commit history shows the order it was built in.
 | Claim domain model and lifecycle state machine | done, 30 unit tests |
 | Persistence — JPA, Flyway, PostgreSQL | done, verified against a live database |
 | REST API — claimant and officer surfaces | done, verified end to end by `scripts/smoke-test.sh` |
-| Kafka outbox, event publishing, read-model projector | next |
-| Officer queue and manager dashboards | next (read models) |
+| Kafka outbox, event publishing, read-model projector | done, verified against a live broker |
+| Manager dashboard - exposure, pipeline, officer workload | done, served off the projection |
+| Officer queue view, ageing and SLA buckets | not built - on the cut list |
 | Angular frontend | not started |
 
 Deliberate non-goals are listed in [docs/architecture-plan.md](docs/architecture-plan.md), §8.
@@ -53,11 +54,17 @@ cd backend
 Needs Docker running.
 
 ```
-docker compose up -d          # PostgreSQL on 5432
+docker compose up -d          # PostgreSQL on 5432, Redpanda on 9092
 cd backend && ./mvnw spring-boot:run
 ```
 
 The API listens on `http://localhost:8080`. Flyway creates the schema on first start.
+
+The application starts without the broker: REST carries everything a user waits for, so
+claims can be reported and assessed with Kafka down. Events accumulate in the outbox and
+publish when the broker returns - which is the behaviour the outbox exists to provide, and
+it was observed rather than assumed, since the first events on the topic were written
+during a slice when no broker existed yet.
 
 ### Seeing it work
 
@@ -65,9 +72,11 @@ The API listens on `http://localhost:8080`. Flyway creates the schema on first s
 ./scripts/smoke-test.sh
 ```
 
-Walks one claim from report to settlement, and checks that the refusals refuse —
-settling before assessment, reading someone else's claim, calling an officer endpoint
-as a claimant, and calling anything unidentified.
+Walks one claim from report to settlement, checks that the refusals refuse — settling
+before assessment, reading someone else's claim, calling an officer endpoint as a
+claimant, calling anything unidentified — proves a retried submission returns the original
+claim, and then polls the manager dashboard until the read model catches up, which
+exercises the whole asynchronous path: outbox, broker, projector, projection.
 
 ### Identity during development
 
@@ -106,10 +115,46 @@ Claims staff:
 | `POST` | `/api/officer/claims/{reference}/rejection` | reject (reason required) |
 | `POST` | `/api/officer/claims/{reference}/reserve` | revise outstanding liability |
 
+Managers and claims staff:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/manager/dashboard` | open claims, unassigned count, outstanding liability per market, pipeline by status, workload per officer |
+
+Served entirely from the event-fed read model, so refreshing it cannot slow down a
+claimant reporting an incident. The figures are eventually consistent by about one outbox
+poll, and the response carries `asOf` so the staleness is visible rather than implied.
+Outstanding liability is reported per market and never summed across them: each market
+reserves in its own currency and this build has no FX, so a grand total would mean adding
+ringgit to Australian dollars.
+
 Responses carry `allowedActions`, computed from the server's state machine, so the
 frontend renders the actions it is told are legal rather than re-implementing the
 lifecycle. A refused transition returns `409` and lists the actions that *were*
 available.
+
+## Time spent
+
+Target was 2-3 hours with a 5-hour cap. This took roughly **4h15m**, measured from the
+first commit of the plan to the end of the Kafka slice.
+
+| Block | Work |
+|---|---|
+| ~0:00-0:25 | read the brief, wrote the plan and the cut list |
+| ~0:25-1:10 | scaffold; lost time to a non-existent Boot version from the generator and a TLS quirk |
+| ~1:10-2:00 | domain model, lifecycle state machine, 30 unit tests |
+| ~2:00-3:10 | persistence, Flyway, REST surfaces; lost time to a stopped Docker daemon |
+| ~3:10-3:35 | found and fixed a lazy-loading bug on the retry path |
+| ~3:35-4:15 | outbox, Kafka, projector, manager dashboard; found and fixed a self-invocation bug |
+
+Declared rather than implied, because the commit timestamps cannot evidence it — the
+early commits were made retrospectively in build order, which is recorded in
+[AI-JOURNAL.md](AI-JOURNAL.md), entry 20. The toolchain problems are counted as working
+time; they produced no code but they were real engineering hours.
+
+Narrowing the final slice was a deliberate choice to stay inside the cap. The officer
+queue view, ageing and SLA buckets, and a dead-letter topic were cut with reasons rather
+than attempted badly.
 
 ## Documentation
 
@@ -128,6 +173,9 @@ backend/
     claims/application/  one transaction per command, and the clock
     claims/persistence/  repository and claim-reference allocation
     claims/api/          REST controllers and payloads
+    claims/messaging/    outbox drainer, Kafka publisher, topic declaration
+    shared/events/       the published event contract - the only thing both sides share
+    workload/            the read model: projector, projection, manager dashboard
   src/main/resources/db/migration/   Flyway schema
 docs/        architecture plan and ADRs
 scripts/     smoke test

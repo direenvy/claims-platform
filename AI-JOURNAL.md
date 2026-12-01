@@ -227,3 +227,108 @@ same commit as the code it fixes, and the journal carries the story instead.
 the brief on the first pass that the history is a graded artifact, and recorded that
 in entry 1 — so this is a process failure I spotted late, not one the clock can
 explain away.
+
+---
+
+## 2026-12-01 - the Kafka boundary and the read model
+
+### 21. What goes on the topic, decided deliberately
+The easy thing is to publish the `ClaimEvent` entity. I did not, and the reasons are
+worth stating because this is the decision the brief actually asks about.
+
+- **The message is a record in `shared.events`, not the entity.** A consumer that
+  deserialises the producer's entity is coupled to the producer's storage, so a column
+  rename becomes a multi-service deploy. The contract lives in `shared` and neither side
+  depends on the other.
+- **Statuses, types and markets travel as strings.** Publishing the enums lets consumers
+  bind to them, and then renaming a constant breaks something else. Currency is resolved
+  by the producer so a consumer never needs the `Market` enum to know what the number
+  means.
+- **Mutable state comes from the event; only immutable attributes ride along.**
+  `toStatus`, `amount` and `actorId` are facts about the event and true forever.
+  `reference`, `market`, `productLine` and `reportedAt` cannot change after submission,
+  so attaching them at publication time is safe. Attaching the claim's *current* reserve
+  would not be: the drainer runs after the fact, so the message for event 3 could carry
+  state as at event 5, and a projection built on that is only accidentally right. This is
+  the subtlety I am most pleased to have caught before writing the projector rather than
+  after.
+- **`claimOpen` is published rather than inferred.** Every read model needs to know
+  whether a claim still counts. If consumers each derived it from the status string, the
+  day a new terminal status is added every one of those copies is wrong and the exposure
+  figure is quietly overstated.
+- **The claimant's name, email and the free-text `detail` are deliberately not
+  published.** The read models do not need them, and a topic is retained, replicated and
+  replayed into places harder to audit than a database.
+
+### 22. At-least-once, and letting one column pay for it
+The drainer cannot make the Kafka send and the `published_at` update atomic, so after a
+crash it republishes. The textbook response is to reach for exactly-once; the cheaper and
+more honest one is to make the consumer not care.
+
+The write side already numbers each claim's events monotonically, so the projection
+stores the last sequence number it applied and ignores anything at or below it. One
+integer column, and at-least-once delivery stops being a problem anywhere else - no
+deduplication store, no processed-message table, no transactions spanning Postgres and
+Kafka. Keying the topic by claim id is what makes it sound, because it puts a claim's
+whole history in one partition and makes ordering a property of the transport.
+
+Ten tests cover it, including the two cases I would be asked about: the same message
+twice, and an earlier sequence number arriving after a later one.
+
+### 23. The bug: my own idempotent consumer hid a broken producer
+This is the entry I would want read.
+
+After building the slice I ran it, and everything I checked looked right. The dashboard
+returned sensible figures, `claim_summary` held eight correct rows with correct statuses,
+reserves and sequence numbers, and the smoke test passed end to end.
+
+Then I looked at the outbox instead of the output: **0 events published, 28 unpublished**
+- while messages were demonstrably on the topic. The drainer was republishing every event
+every second. The topic held **2,289 messages for 28 real events**, and the projector's
+sequence guard was silently absorbing all of it. The feature I had just written to
+tolerate duplicates was concealing the fact that I was generating thousands of them.
+
+The cause: `OutboxDrainer` scheduled itself, and the scheduled method called the
+transactional one beside it. That is a self-invocation - it does not pass through the
+Spring proxy, so `@Transactional` never applied. The bulk update that marks events
+published failed every second with "no active transaction", and my own `catch` logged it
+at a level nobody was reading. 99 of those in the log.
+
+Fixed by moving the timer to `OutboxSchedule`, a separate bean, so the call crosses a
+proxy boundary and the annotation does something.
+
+Verified properly this time: 0 drain failures, 35 of 35 events published, the topic
+watermark unchanged across six seconds, and a fresh smoke run adding **exactly 7 messages
+for exactly 7 new events**.
+
+**Three lessons.** First, Spring's proxy model is the oldest trap in the framework and I
+still walked into it - self-invocation defeats every `@Transactional`, `@Cacheable` and
+`@Async` annotation in the codebase. Second, a `catch` that logs is a decision to hide a
+failure unless somebody reads the log, and I wrote the catch *and* the comment claiming
+it was for robustness. Third and worst: **I verified the output, not the mechanism.**
+Every user-visible surface was correct, which is exactly why it took looking at a column
+nobody renders to find it. An idempotent consumer makes a broken producer invisible, so
+the producer needs its own check - which is now a line in the smoke test asserting the
+outbox drains to zero.
+
+### 24. My regression guard only worked on an empty database
+Entry 19a added a retry check to the smoke test. On the second ever run it failed:
+`expected exactly 1 claim, found 2`. The application was fine. My test hard-coded one
+claimant address and asserted that claimant had exactly one claim, which is true only
+until the test has run once.
+
+So the guard I added to stop a bug recurring was itself only correct on a clean database.
+Fixed by generating the address per run. Worth recording because it is the same mistake in
+a different coat: I asserted something about the world rather than about the run, and did
+not notice until the world changed.
+
+### 25. Time, and what the clock cost
+Roughly 3h50m of work at the point the backend slices finished, against a 2-3h target and
+a 5h cap - over target, inside the cap. I narrowed this slice deliberately rather than
+spend it: outbox, broker, projector and one dashboard endpoint went in; the officer queue
+view, ageing and SLA buckets, and a dead-letter topic went onto the cut list with reasons.
+
+That was the right call and I would make it again, but the honest accounting is that the
+toolchain cost me a lot of it - a non-existent framework version from the generator, a TLS
+revocation quirk, a Docker daemon that would not start. None of that produced any code,
+all of it was real engineering time, and I am counting it.
