@@ -29,6 +29,38 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
+    producer:
+      # Strings both sides. The payload is serialised by the application from the record
+      # in shared.events, so the wire format is that record and nothing else. Spring's
+      # JsonSerializer would instead write the producer's Java class name into a header
+      # and couple every consumer to this package layout.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # The outbox marks an event published once the broker accepts it, so "accepted"
+      # has to mean durably. acks=all waits for the in-sync replicas; anything less and
+      # a broker failure loses events the database believes were delivered.
+      acks: all
+      properties:
+        # Stops a producer-side retry turning into a duplicate message. Does not make
+        # delivery exactly-once end to end - the drainer can still republish after a
+        # crash - which is why the projector is idempotent regardless.
+        enable.idempotence: true
+
+    consumer:
+      group-id: ${CLAIMS_PROJECTOR_GROUP:claims-projector}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Earliest, so a projector starting against an existing topic rebuilds the read
+      # model from the beginning instead of silently skipping the history.
+      auto-offset-reset: earliest
+      # Offsets are committed by the listener container after the handler returns, not
+      # on a timer. Auto-commit can acknowledge a record before it has been projected,
+      # which turns at-least-once into at-most-once without saying so.
+      enable-auto-commit: false
+
+    listener:
+      ack-mode: record
+
 server:
   port: 8080
 
@@ -41,3 +73,12 @@ management:
 logging:
   level:
     com.claimsplatform: INFO
+
+# Outbox drainer. The defaults are deliberately dull: a one-second poll is far faster
+# than any human reading a dashboard needs, and a bounded batch keeps the database
+# transaction that spans the Kafka send short.
+claims:
+  outbox:
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:1000}
+    batch-size: ${OUTBOX_BATCH_SIZE:100}
+    send-timeout-ms: ${OUTBOX_SEND_TIMEOUT_MS:5000}

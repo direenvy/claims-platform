@@ -1,8 +1,10 @@
-# Local infrastructure for the claims platform.
+# Local infrastructure for the claims platform: PostgreSQL and a Kafka broker.
 #
-# The Kafka broker joins this file in the next slice, once there is a producer and a
-# consumer to point at it. Starting a broker nothing talks to would only add a
-# container that has to be explained.
+# Redpanda rather than Apache Kafka. It speaks the Kafka protocol, so the application
+# uses the standard client and nothing in the code knows the difference, but it is a
+# single process with no ZooKeeper and no JVM to tune - which matters when the thing a
+# reviewer has to do first is get it running on their own machine. Swapping in Kafka
+# proper is a change to this file alone.
 
 services:
   postgres:
@@ -23,6 +25,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    container_name: claims-redpanda
+    command:
+      - redpanda
+      - start
+      # dev-container mode drops the production resource checks that otherwise refuse to
+      # start on a laptop. Appropriate here and nowhere else.
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      # Advertised as localhost because the application runs on the host, not in Compose.
+      # Get this wrong and the client connects, fetches metadata, then fails to reach the
+      # broker it is redirected to - which looks like a hang rather than an error.
+      - --advertise-kafka-addr=PLAINTEXT://localhost:9092
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
 volumes:
   claims-pgdata:
