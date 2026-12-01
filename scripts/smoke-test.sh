@@ -113,13 +113,17 @@ say "A retried submission returns the SAME claim, not a second one"
 # Regression guard: this path was broken once and the happy path did not notice, because
 # a fresh key per run never exercises the replay branch. Same key twice, deliberately.
 retry_key="smoke-retry-$(date +%s)"
+# A fresh claimant per run. The count assertion below is about THIS run, and a
+# fixed address would make it depend on the database being empty - which it is
+# exactly once.
+retry_email="b.retry-$(date +%s)@example.com"
 retry_body=$(cat <<EOF
 {
   "market": "SG",
   "productLine": "PROPERTY",
   "policyNumber": "POL-55555",
   "claimantName": "B. Claimant",
-  "claimantEmail": "b.retry@example.com",
+  "claimantEmail": "${retry_email}",
   "incidentAt": "${incident_at}",
   "incidentDescription": "Storm damage to roof",
   "incidentLocation": "Singapore"
@@ -128,7 +132,7 @@ EOF
 )
 submit_retry() {
     curl -sS -X POST "${BASE}/api/claims" \
-        -H "X-User-Id: b.retry@example.com" -H "X-User-Role: CLAIMANT" "${json[@]}" \
+        -H "X-User-Id: ${retry_email}" -H "X-User-Role: CLAIMANT" "${json[@]}" \
         -H "Idempotency-Key: ${retry_key}" -d "${retry_body}"
 }
 first_ref="$(submit_retry | field "['reference']")"
@@ -139,13 +143,82 @@ if [ "${first_ref}" != "${second_ref}" ]; then
     exit 1
 fi
 count="$(curl -sS "${BASE}/api/claims/mine" \
-    -H "X-User-Id: b.retry@example.com" -H "X-User-Role: CLAIMANT" \
+    -H "X-User-Id: ${retry_email}" -H "X-User-Role: CLAIMANT" \
     | python -c "import json,sys; print(len(json.load(sys.stdin)))")"
 echo "claims on record for that claimant: ${count}"
 if [ "${count}" != "1" ]; then
     echo "FAILED: expected exactly 1 claim, found ${count}"
     exit 1
 fi
+
+say "The read model catches up, via the outbox and Kafka"
+# The events above were written to claim_event with published_at null, drained to
+# the claims.events topic by the outbox, consumed by the projector, and written to
+# claim_summary. Nothing below reads the write model, so if these figures appear,
+# the whole asynchronous path worked.
+#
+# Polled rather than asserted at once: the read side is eventually consistent by
+# design, and a check that assumed otherwise would be asserting something the
+# system never promised.
+projected=""
+for _ in $(seq 1 30); do
+    projected=$(curl -sS "${BASE}/api/manager/dashboard" "${officer[@]}" \
+        | python -c "import json,sys; d=json.load(sys.stdin); print(d['openClaims'])")
+    if [ -n "${projected}" ] && [ "${projected}" != "0" ]; then break; fi
+    sleep 1
+done
+if [ -z "${projected}" ] || [ "${projected}" = "0" ]; then
+    echo "FAILED: the read model never saw any open claim - is the broker running?"
+    exit 1
+fi
+
+curl -sS "${BASE}/api/manager/dashboard" "${officer[@]}" | python -c "
+import json, sys
+d = json.load(sys.stdin)
+print('as of        :', d['asOf'])
+print('open claims  :', d['openClaims'], '/ unassigned:', d['unassignedClaims'])
+print('outstanding liability, per market, never summed across currencies:')
+for m in d['outstandingLiability']:
+    print('  %-3s %s %14s  over %s open claims' % (
+        m['market'], m['currency'], m['outstandingReserve'], m['openClaims']))
+print('pipeline     :', ', '.join('%s=%s' % (x['status'], x['openClaims'])
+                                 for x in d['pipeline']) or '(nothing open)')
+print('officer load :', ', '.join('%s %s claims / %s reserve' % (
+    o['officerId'], o['openClaims'], o['reserveUnderManagement'])
+    for o in d['officerWorkload']) or '(nobody assigned)')
+"
+
+say "The outbox drains to empty, and each event is published exactly once"
+# Checks the mechanism, not the output. This exists because of a real bug: the drainer
+# republished every event every second, and because the projector is idempotent the read
+# model stayed perfectly correct while the topic filled with thousands of duplicates.
+# Every user-visible surface looked right. Nothing short of looking at the outbox itself
+# would have caught it, so now something does.
+#
+# Reads the database directly, through the Compose container, because a backlog of
+# unpublished events is write-side state and does not belong in a read-model API just to
+# make it testable.
+if command -v docker > /dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -q claims-postgres; then
+    backlog=""
+    for _ in $(seq 1 20); do
+        backlog=$(docker exec claims-postgres psql -U claims -d claims -t -A \
+            -c "select count(*) - count(published_at) from claim_event" 2>/dev/null | tr -d '[:space:]')
+        if [ "${backlog}" = "0" ]; then break; fi
+        sleep 1
+    done
+    if [ "${backlog}" != "0" ]; then
+        echo "FAILED: ${backlog} events are still unpublished - the drainer is not draining"
+        exit 1
+    fi
+    echo "outbox backlog: 0 unpublished events"
+else
+    echo "skipped: needs the claims-postgres container to inspect the outbox directly"
+fi
+
+say "A claimant cannot read the manager dashboard: 403"
+code=$(curl -sS -o "${errfile}" -w '%{http_code}' \
+    "${BASE}/api/manager/dashboard" "${claimant[@]}")
+expect_status 403 "${code}"
 
 say "A claimant cannot read someone else's claim: 404, not 403"
 code=$(curl -sS -o "${errfile}" -w '%{http_code}' "${BASE}/api/claims/${reference}" \
