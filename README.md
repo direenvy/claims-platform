@@ -19,10 +19,12 @@ and the commit history shows the order it was built in.
 | Claim domain model and lifecycle state machine | done, 30 unit tests |
 | Persistence — JPA, Flyway, PostgreSQL | done, verified against a live database |
 | REST API — claimant and officer surfaces | done, verified end to end by `scripts/smoke-test.sh` |
-| Kafka outbox, event publishing, read-model projector | done, verified against a live broker |
+| Kafka outbox, event publishing, read-model projector | done, verified against a live broker, 10 unit tests |
 | Manager dashboard - exposure, pipeline, officer workload | done, served off the projection |
 | Officer queue view, ageing and SLA buckets | not built - on the cut list |
 | Angular frontend | not started |
+
+**40 unit tests in total**, none of which need a database or a broker: the domain and the projection rules are both pure, so `./mvnw test` passes on a clean clone with nothing installed.
 
 Deliberate non-goals are listed in [docs/architecture-plan.md](docs/architecture-plan.md), §8.
 They are decisions, not omissions. The largest are real authentication, document
