@@ -1,8 +1,8 @@
 # Claims Platform — Scoping & Architecture Plan
 
-Status: **draft, awaiting sign-off**
-Assessment: Chubb APAC Engineering take-home, Young Graduate Program (Full-stack Developer)
-Time budget: 3h target, 5h hard cap
+Status: **signed off and built** — see §11 for what landed and what was cut
+Assessment: graduate take-home, full-stack developer
+Time budget: 3h target, 5h hard cap (actual: ~4h45m, see README)
 
 This document is the plan I intend to build to, and the record of the decisions I
 expect to defend in the walkthrough. It is deliberately explicit about what is
